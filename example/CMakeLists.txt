@@ -4,7 +4,7 @@ project(mcnbt_example)
 
 link_libraries(mcnbt::mcnbt)
 
-if(MCNBT_ENABLE_GZIP)
+if(MCNBT_HAS_ZLIB)
     add_executable(de_compress_example de_compress_example.cpp)
 endif()
 add_executable(read_nbt_to_snbt read_nbt_to_snbt.cpp)
