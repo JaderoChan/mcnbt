@@ -28,7 +28,7 @@
 /**
  * @file mcnbt.hpp
  * @brief A header-only C++ library for reading and writing Minecraft NBT format.
- * @author 頔珞 JaderoChan
+ * @author 頔珞JaderoChan
  * @version 2.1.7
  */
 
