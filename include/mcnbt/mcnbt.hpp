@@ -29,7 +29,7 @@
  * @file mcnbt.hpp
  * @brief A header-only C++ library for reading and writing Minecraft NBT format.
  * @author 頔珞JaderoChan
- * @version 2.1.8
+ * @version 2.1.9
  */
 
 #ifndef MCNBT_MCNBT_HPP
@@ -1440,7 +1440,7 @@ public:
      *         2 if little-endian with 8 byte header;
      *        -1 if no result.
      */
-    static int guessByteOrder(const StringT& filepath) noexcept
+    static int guessFileByteOrder(const StringT& filepath) noexcept
     {
         std::ifstream ifs(filepath, std::ios::binary);
         if (!ifs.is_open())
@@ -1511,7 +1511,7 @@ public:
      * @return Pair of {root_name, root_tag}.
      */
     static std::pair<StringT, BasicTagType>
-    parse(const StringT& filepath, bool bigEndian, size_t headerSkip = 0)
+    parseFromFile(const StringT& filepath, bool bigEndian, size_t headerSkip = 0)
     {
         std::ifstream ifs(filepath, std::ios::binary);
         if (!ifs.is_open())
@@ -1556,7 +1556,7 @@ public:
      * @param bigEndian True for big-endian; false for little-endian.
      * @param name      Root tag name (empty string is valid).
      */
-    void dump(const StringT& filepath, bool bigEndian, const StringT& name = StringT{}) const
+    void dumpToFile(const StringT& filepath, bool bigEndian, const StringT& name = StringT{}) const
     {
         std::ofstream ofs(filepath, std::ios::binary);
         if (!ofs.is_open())
