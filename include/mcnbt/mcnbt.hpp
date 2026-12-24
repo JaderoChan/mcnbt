@@ -29,7 +29,7 @@
  * @file mcnbt.hpp
  * @brief A header-only C++ library for reading and writing Minecraft NBT format.
  * @author 頔珞JaderoChan
- * @version 2.1.7
+ * @version 2.1.8
  */
 
 #ifndef MCNBT_MCNBT_HPP
@@ -317,6 +317,113 @@ static inline bool isPrimitive(TagType type)  noexcept
 
 template<typename T, typename BasicTagType>
 struct TagGetter;
+
+// ===========================
+// > Zero-copy memory streams
+// ===========================
+
+/** @brief Read-only streambuf giving a std::istream view directly over an external buffer (zero-copy). */
+class imembuf : public std::streambuf
+{
+public:
+    imembuf(const char* data, std::size_t size) noexcept
+    {
+        char* p = const_cast<char*>(data);
+        setg(p, p, p + size);
+    }
+
+protected:
+    pos_type seekoff(off_type off, std::ios_base::seekdir dir, std::ios_base::openmode) override
+    {
+        char* base = nullptr;
+        switch (dir)
+        {
+            case std::ios_base::beg: base = eback(); break;
+            case std::ios_base::cur: base = gptr();  break;
+            case std::ios_base::end: base = egptr(); break;
+            default: return pos_type(off_type(-1));
+        }
+        char* newPos = base + off;
+        if (newPos < eback() || newPos > egptr())
+            return pos_type(off_type(-1));
+        setg(eback(), newPos, egptr());
+        return pos_type(newPos - eback());
+    }
+
+    pos_type seekpos(pos_type pos, std::ios_base::openmode which) override
+    { return seekoff(off_type(pos), std::ios_base::beg, which); }
+};
+
+/** @brief Write-only streambuf that owns a growable heap buffer releasable to the caller without copying. */
+class omembuf : public std::streambuf
+{
+public:
+    explicit omembuf(std::size_t initialCapacity = 256) :
+        capacity_(initialCapacity ? initialCapacity : 256), buf_(new char[capacity_])
+    {
+        setp(buf_, buf_ + capacity_);
+    }
+
+    ~omembuf() override { delete[] buf_; }
+
+    omembuf(const omembuf&)            = delete;
+    omembuf& operator=(const omembuf&) = delete;
+
+    std::size_t size() const noexcept { return static_cast<std::size_t>(pptr() - buf_); }
+
+    /** @brief Release ownership of the internal buffer to the caller, who must `delete[]` it. */
+    char* release(std::size_t& outSize) noexcept
+    {
+        outSize = size();
+        char* ret = buf_;
+        buf_      = nullptr;
+        capacity_ = 0;
+        setp(nullptr, nullptr);
+        return ret;
+    }
+
+protected:
+    int_type overflow(int_type ch) override
+    {
+        if (traits_type::eq_int_type(ch, traits_type::eof()))
+            return traits_type::not_eof(ch);
+        grow(capacity_ * 2);
+        *pptr() = traits_type::to_char_type(ch);
+        pbump(1);
+        return ch;
+    }
+
+    std::streamsize xsputn(const char* s, std::streamsize n) override
+    {
+        const std::size_t need = size() + static_cast<std::size_t>(n);
+        if (need > capacity_)
+        {
+            std::size_t newCapacity = capacity_ * 2;
+            while (newCapacity < need)
+                newCapacity *= 2;
+            grow(newCapacity);
+        }
+        memcpy(pptr(), s, static_cast<std::size_t>(n));
+        pbump(static_cast<int>(n));
+        return n;
+    }
+
+private:
+    void grow(std::size_t newCapacity)
+    {
+        const std::size_t used = size();
+        char* newBuf = new char[newCapacity];
+        memcpy(newBuf, buf_, used);
+        delete[] buf_;
+        buf_      = newBuf;
+        capacity_ = newCapacity;
+        setp(buf_, buf_ + capacity_);
+        pbump(static_cast<int>(used));
+    }
+
+    std::size_t capacity_;
+    char*       buf_;
+};
 
 } // namespace details
 
@@ -1313,24 +1420,39 @@ public:
     }
 
     /**
+     * @brief Guess the NBT byte order from an in-memory binary buffer (zero-copy).
+     * @return 0 if it is guessed to be big-endian;
+     *         1 if little-endian;
+     *         2 if little-endian with 8 byte header;
+     *        -1 if no result.
+     */
+    static int guessByteOrder(const char* data, std::size_t size) noexcept
+    {
+        details::imembuf buf(data, size);
+        std::istream is(&buf);
+        return guessByteOrder(is);
+    }
+
+    /**
      * @brief Guess the NBT byte order from a file.
      * @return 0 if it is guessed to be big-endian;
      *         1 if little-endian;
      *         2 if little-endian with 8 byte header;
      *        -1 if no result.
      */
-    static bool guessByteOrder(const StringT& filepath, size_t headerSkip = 0) noexcept
+    static int guessByteOrder(const StringT& filepath) noexcept
     {
         std::ifstream ifs(filepath, std::ios::binary);
         if (!ifs.is_open())
             return -1;
-        return guessByteOrder(ifs, headerSkip);
+        return guessByteOrder(ifs);
     }
 
     /**
      * @brief Parse a named root tag from a binary stream.
-     * @param is        Input stream positioned at the start of a named tag.
-     * @param bigEndian True for big-endian (Java Edition); false for little-endian (Bedrock Edition).
+     * @param is         Input stream positioned at the start of a named tag.
+     * @param bigEndian  True for big-endian (Java Edition); false for little-endian (Bedrock Edition).
+     * @param headerSkip Number of bytes to skip at the start of the stream (e.g., 8 for some Bedrock map files).
      * @return Pair of {root_name, root_tag}.
      * @note When MCNBT_HAS_ZLIB is defined, gzip-compressed streams are decompressed automatically.
      */
@@ -1348,7 +1470,35 @@ public:
             if (headerSkip > 0) ss.seekg(static_cast<std::streamoff>(headerSkip), std::ios::cur);
             return parseNamed(ss, bigEndian);
         }
-    #endif
+    #endif // MCNBT_HAS_ZLIB
+        if (headerSkip > 0) is.seekg(static_cast<std::streamoff>(headerSkip), std::ios::cur);
+        return parseNamed(is, bigEndian);
+    }
+
+    /**
+     * @brief Parse a named root tag directly from an in-memory binary buffer (zero-copy).
+     * @param data       Pointer to the binary NBT data (not required to be null-terminated).
+     * @param size       Size in bytes of the data pointed to by \p data.
+     * @param bigEndian  True for big-endian (Java Edition); false for little-endian (Bedrock Edition).
+     * @param headerSkip Number of bytes to skip at the start of the data (e.g., 8 for some Bedrock map files).
+     * @return Pair of {root_name, root_tag}.
+     * @note When MCNBT_HAS_ZLIB is defined, gzip-compressed buffers are decompressed automatically.
+     */
+    static std::pair<StringT, BasicTagType> parse(
+        const char* data, std::size_t size, bool bigEndian, size_t headerSkip = 0)
+    {
+    #ifdef MCNBT_HAS_ZLIB
+        if (gzip::isCompressed(data, size))
+        {
+            StringT content = gzip::decompress(data, size);
+            details::imembuf buf(content.data(), content.size());
+            std::istream is(&buf);
+            if (headerSkip > 0) is.seekg(static_cast<std::streamoff>(headerSkip), std::ios::cur);
+            return parseNamed(is, bigEndian);
+        }
+    #endif // MCNBT_HAS_ZLIB
+        details::imembuf buf(data, size);
+        std::istream is(&buf);
         if (headerSkip > 0) is.seekg(static_cast<std::streamoff>(headerSkip), std::ios::cur);
         return parseNamed(is, bigEndian);
     }
@@ -1378,6 +1528,26 @@ public:
     void dump(std::ostream& os, bool bigEndian, const StringT& name = StringT{}) const
     {
         writeNamed(os, bigEndian, name);
+    }
+
+    /**
+     * @brief Serialize this tag as a named root tag to a newly heap-allocated binary buffer (zero-copy handoff).
+     * @param data      Output pointer; receives a buffer allocated with `new char[]`.
+     *                  The caller is responsible for releasing it with `delete[]`.
+     * @param size      Output; receives the size in bytes of the serialized data.
+     * @param bigEndian True for big-endian; false for little-endian.
+     * @param name      Root tag name (empty string is valid).
+     */
+    void dump(char** data, std::size_t* size, bool bigEndian, const StringT& name = StringT{}) const
+    {
+        details::omembuf buf;
+        std::ostream os(&buf);
+        writeNamed(os, bigEndian, name);
+
+        std::size_t outSize = 0;
+        *data = buf.release(outSize);
+        if (size)
+            *size = outSize;
     }
 
     /**
