@@ -1,6 +1,6 @@
 # MCNBT
 
-**简体中文 | [English](./doc/README_EN.md)**
+**简体中文 | [English](./README_EN.md)**
 
 易于使用的 Minecraft NBT 格式 Header-Only C++ 读写库。支持 Java 版（大端序）与基岩版（小端序），支持 SNBT，支持 gzip 解压缩，提供基岩版实体/方块实体/方块状态数据结构。
 

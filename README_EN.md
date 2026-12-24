@@ -1,6 +1,6 @@
 # MCNBT
 
-**[简体中文](./README_ZH.md) | English**
+**[简体中文](./README.md) | English**
 
 A header-only C++ library for reading and writing Minecraft NBT format. Supports Java Edition (big-endian) and Bedrock Edition (little-endian), SNBT, gzip decompression, and provides Bedrock Edition entity/block entity/block state data structures.
 
