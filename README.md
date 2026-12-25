@@ -314,4 +314,4 @@ structure.dump("command_block.mcstructure", false, "");
 
 ## 许可证
 
-MIT License — 详见 [LICENSE](LICENSE)。
+MITNC-1.1 License — 详见 [LICENSE](LICENSE)。
